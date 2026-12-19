@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>EduBoard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&display=swap" rel="stylesheet">
+<style>
+  html, body, #app { margin: 0; height: 100%; width: 100%; overflow: hidden; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; font: 500 16px system-ui, sans-serif; color: #666; }
+  #loading[hidden] { display: none; }
+
+  /* Carta: lo sfondo a righe o quadretti sta dietro alla lavagna trasparente */
+  .paper { position: relative; height: 100%; width: 100%; --paper: #ffffff; --paper-line: #d6dde8; background: var(--paper); }
+  .paper.dark { --paper: #121212; --paper-line: #2a2f37; }
+  .paper-bg { position: absolute; inset: 0; pointer-events: none; }
+  .paper-board { position: relative; z-index: 1; height: 100%; width: 100%; }
+  .paper .excalidraw, .paper .excalidraw .excalidraw-container { background: transparent !important; }
+  /* Dock con i controlli della lavagna */
+  .paper { --dock-bg: #ffffff; --dock-text: #1b1b1f; --dock-line: #dcdce2; --dock-hover: #ececf4; --dock-on: #e0dfff; --dock-accent: #4b45c9; }
+  .paper.dark { --dock-bg: #232329; --dock-text: #e6e6ee; --dock-line: #3b3b45; --dock-hover: #31313a; --dock-on: #3d3c6b; --dock-accent: #b3b0ff; }
+  .dock { position: absolute; z-index: 5; top: calc(8px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
+    display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; max-width: calc(100vw - 16px);
+    padding: 4px; background: var(--dock-bg); color: var(--dock-text); border: 1px solid var(--dock-line); border-radius: 10px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.12); font: 500 13px system-ui, sans-serif; }
+  .dk-wrap { position: relative; }
+  .dk-btn, .dk-opt { font: inherit; color: inherit; background: none; border: 0; border-radius: 7px; padding: 8px 9px; cursor: pointer; white-space: nowrap; }
+  .dk-btn:hover, .dk-opt:hover { background: var(--dock-hover); }
+  .dk-btn.on { background: var(--dock-on); color: var(--dock-accent); }
+  .dk-btn:focus-visible, .dk-opt:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+  .dk-sep { width: 1px; align-self: stretch; background: var(--dock-line); margin: 2px 2px; }
+  .dk-pop { position: absolute; top: calc(100% + 6px); left: 0; min-width: 170px; padding: 6px; display: flex; flex-direction: column;
+    background: var(--dock-bg); border: 1px solid var(--dock-line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+  .dk-title { padding: 6px 10px 4px; font-size: 12px; opacity: .65; }
+  .dk-opt { display: flex; align-items: center; gap: 8px; text-align: left; }
+  .dk-check { width: 14px; color: var(--dock-accent); }
+  .dk-pop.wide { left: 50%; transform: translateX(-50%); width: min(340px, calc(100vw - 24px)); }
+  .dk-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
+  .dk-shape { flex-direction: column; justify-content: flex-start; text-align: center; gap: 4px; font-size: 11px; white-space: normal; padding: 8px 2px; line-height: 1.15; }
+  /* Il dock sta in cima, su una sola riga; gli strumenti di Excalidraw scendono sotto di lui */
+  .paper .excalidraw .layer-ui__wrapper { top: 100px !important; height: calc(100% - 100px) !important; }
+  @media (min-width: 560px) {
+    .dock { flex-wrap: nowrap; max-width: none; }
+    .paper .excalidraw .layer-ui__wrapper { top: 58px !important; height: calc(100% - 58px) !important; }
+  }
+  /* Sola lettura: sparisce tutta l'interfaccia, resta il disegno */
+  .paper.reading .dock { opacity: 0; transform: translate(-50%, -24px); visibility: hidden; pointer-events: none; }
+  .paper.reading .excalidraw .layer-ui__wrapper { opacity: 0; transform: translateY(-14px); visibility: hidden; }
+  .exit-read { position: absolute; z-index: 6; right: calc(10px + env(safe-area-inset-right, 0px)); bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    font: 500 12px system-ui, sans-serif; color: var(--dock-text); background: var(--dock-bg); border: 1px solid var(--dock-line);
+    border-radius: 8px; padding: 7px 10px; cursor: pointer; opacity: .25; }
+  .exit-read:hover, .exit-read:focus-visible { opacity: 1; }
+  /* Menu a tre lineette nascosto: i comandi sono nel dock */
+  .paper .excalidraw .main-menu-trigger { display: none !important; }
+  /* Pulsante degli altri strumenti nascosto */
+  .paper .excalidraw .App-toolbar__extra-tools-trigger { display: none !important; }
+  /* Rettangolo, rombo ed ellisse nascosti dalla barra */
+  .paper .excalidraw label.ToolIcon:has([data-testid="toolbar-rectangle"]),
+  .paper .excalidraw label.ToolIcon:has([data-testid="toolbar-diamond"]),
+  .paper .excalidraw label.ToolIcon:has([data-testid="toolbar-ellipse"]),
+  .paper .excalidraw label.ToolIcon:has([data-testid="toolbar-image"]) { display: none !important; }
+  /* Suggerimenti dei pulsanti nascosti */
+  .excalidraw-tooltip, .excalidraw-tooltip--visible { display: none !important; }
+  /* Numeri delle scorciatoie sui pulsanti e scritta di aiuto sotto la barra nascosti */
+  .paper .excalidraw .ToolIcon__keybinding, .paper .excalidraw .HintViewer { display: none !important; }
+  /* Livelli e opacità nascosti */
+  .paper .excalidraw .control-label:has(input[type="range"]), .paper .excalidraw fieldset:has(input[type="range"]), .paper .excalidraw .range-wrapper { display: none !important; }
+  .paper .excalidraw fieldset:has(.zIndexButton), .paper .excalidraw fieldset:has([data-testid="opacity"]) { display: none !important; }
+  /* Animazioni (solo se il sistema non chiede di ridurre il movimento) */
+  @keyframes dockIn { from { opacity: 0; transform: translate(-50%, -22px); } to { opacity: 1; transform: translate(-50%, 0); } }
+  @keyframes itemIn { from { opacity: 0; transform: scale(.6) translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes popIn { from { opacity: 0; transform: translateY(-8px) scale(.96); } to { opacity: 1; transform: none; } }
+  @keyframes popInWide { from { opacity: 0; transform: translateX(-50%) translateY(-8px) scale(.96); } to { opacity: 1; transform: translateX(-50%); } }
+  @keyframes shake { 0%, 100% { transform: none; } 20% { transform: translateX(-4px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(3px); } }
+  @keyframes ripple { from { transform: scale(.5); opacity: .9; } to { transform: scale(14); opacity: 0; } }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: .25; transform: none; } }
+  .ripple { position: absolute; z-index: 4; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; border: 3px solid var(--dock-accent); pointer-events: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .paper { transition: background-color .45s ease; }
+    .dock { animation: dockIn .6s cubic-bezier(.2, .8, .2, 1) backwards;
+      transition: opacity .35s, transform .35s, visibility 0s, background-color .35s, color .35s, border-color .35s; }
+    .paper.reading .dock { transition: opacity .35s, transform .35s, visibility 0s .35s; }
+    .dock > * { animation: itemIn .45s cubic-bezier(.2, .9, .3, 1.25) backwards; }
+    .dock > :nth-child(1) { animation-delay: .10s; } .dock > :nth-child(2) { animation-delay: .16s; }
+    .dock > :nth-child(3) { animation-delay: .22s; } .dock > :nth-child(4) { animation-delay: .28s; }
+    .dock > :nth-child(5) { animation-delay: .34s; } .dock > :nth-child(6) { animation-delay: .40s; }
+    .dk-btn, .dk-opt { transition: background-color .15s, color .15s, transform .15s; }
+    .dk-btn:hover { transform: translateY(-1px); }
+    .dk-btn:active, .dk-opt:active { transform: scale(.94); }
+    .dk-btn.warn { animation: shake .4s; }
+    .dk-pop { animation: popIn .22s cubic-bezier(.2, .9, .3, 1.2) backwards; transform-origin: top center; }
+    .dk-pop.wide { animation-name: popInWide; }
+    .dk-grid .dk-shape { animation: itemIn .35s cubic-bezier(.2, .9, .3, 1.3) backwards; animation-delay: calc(var(--i, 0) * 18ms); }
+    .dk-shape svg { transition: transform .25s cubic-bezier(.3, 1.6, .5, 1); }
+    .dk-shape:hover svg { transform: rotate(10deg) scale(1.25); }
+    .paper .excalidraw .layer-ui__wrapper { transition: opacity .35s ease, transform .35s ease, visibility 0s; }
+    .paper.reading .excalidraw .layer-ui__wrapper { transition: opacity .35s ease, transform .35s ease, visibility 0s .35s; }
+    .paper .excalidraw label.ToolIcon .ToolIcon__icon { transition: transform .15s ease, background-color .15s; }
+    .paper .excalidraw label.ToolIcon:hover .ToolIcon__icon { transform: translateY(-2px); }
+    .exit-read { animation: fadeUp .5s .3s backwards; transition: opacity .2s, transform .2s; }
+    .exit-read:hover { transform: scale(1.06); }
+    .ripple { animation: ripple .7s ease-out forwards; }
+  }
+  /* Intro EduBoard */
+  .intro { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; overflow: hidden; cursor: pointer;
+    background: radial-gradient(ellipse at 30% 20%, #2a2f6b 0, #14172f 55%, #0b0d1c 100%); color: #fff;
+    transition: opacity .7s ease, transform .7s ease, visibility 0s .7s; }
+  .intro.out { opacity: 0; transform: scale(1.06); visibility: hidden; pointer-events: none; }
+  .intro-center { position: relative; text-align: center; padding: 0 24px; }
+  .intro-logo { width: min(120px, 28vw); height: auto; fill: none; stroke: #fff; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+  .intro-title { margin: 8px 0 0; font: 700 clamp(56px, 16vw, 120px)/1 Caveat, "Segoe Print", "Comic Sans MS", cursive; }
+  .intro-title .l { display: inline-block; }
+  .intro-title .l:nth-child(n+4) { color: #8aa4ff; }
+  .intro-line { display: block; width: min(300px, 70vw); height: auto; margin: 0 auto; fill: none; stroke: #8aa4ff; stroke-width: 4; stroke-linecap: round; }
+  .intro-by { margin: 10px 0 0; font: 500 clamp(12px, 3vw, 16px) system-ui, sans-serif; letter-spacing: .2em; text-transform: uppercase; opacity: .9; }
+  .intro-by b { font-weight: 700; color: #fff; }
+  .intro-bar { width: min(220px, 60vw); height: 3px; margin: 26px auto 0; background: rgba(255,255,255,.15); border-radius: 3px; overflow: hidden; }
+  .intro-bar i { display: block; height: 100%; width: 100%; background: #8aa4ff; border-radius: 3px; }
+  .intro-snd { position: absolute; z-index: 2; top: calc(14px + env(safe-area-inset-top, 0px)); right: 14px; width: 42px; height: 42px;
+    font-size: 18px; line-height: 1; color: #fff; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.22); border-radius: 50%; cursor: pointer; }
+  .intro-snd:hover { background: rgba(255,255,255,.2); }
+  .intro-hint { margin: 14px 0 0; font: 500 13px system-ui, sans-serif; opacity: .6; }
+  .intro .sh { position: absolute; width: 56px; height: 56px; fill: none; stroke: rgba(255,255,255,.2); stroke-width: 1.4; stroke-linejoin: miter; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  @keyframes letter { from { opacity: 0; transform: translateY(40px) rotate(-8deg); } to { opacity: 1; transform: none; } }
+  @keyframes byIn { from { opacity: 0; letter-spacing: .6em; } to { opacity: .9; letter-spacing: .2em; } }
+  @keyframes barFill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  @keyframes hintIn { from { opacity: 0; transform: translateY(6px); } to { opacity: .6; transform: none; } }
+  @keyframes drift { from { transform: translateY(0) rotate(0deg); } to { transform: translateY(-22px) rotate(28deg); } }
+  @keyframes logoPop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: no-preference) {
+    .intro-logo { animation: logoPop .6s cubic-bezier(.2, .9, .3, 1.3) backwards; }
+    .intro .draw, .intro-line path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw .9s ease forwards; }
+    .intro .d1 { animation-delay: .1s; } .intro .d2 { animation-delay: .7s; } .intro .d3 { animation-delay: 1.2s; }
+    .intro-line path { animation-duration: .8s; animation-delay: 1.9s; }
+    .intro-title .l { animation: letter .6s cubic-bezier(.2, .9, .3, 1.4) backwards; animation-delay: calc(1s + var(--i) * 70ms); }
+    .intro-by { animation: byIn .9s 2.2s backwards; }
+    .intro-bar i { transform-origin: left; animation: barFill 3.6s linear backwards; }
+    .intro-hint { animation: hintIn .6s 2.6s backwards; }
+    .intro .sh { animation: drift 6s ease-in-out infinite alternate; animation-delay: var(--d, 0s); }
+  }
+  /* Libreria nascosta */
+  .paper .excalidraw .default-sidebar-trigger { display: none !important; }
+  /* Guida nascosta */
+  .paper .excalidraw .help-icon { display: none !important; }
+</style>
+
+<!-- Percorso degli asset (font, ecc.) della libreria, alla stessa versione dello script -->
+<script>window.EXCALIDRAW_ASSET_PATH = "https://unpkg.com/@excalidraw/excalidraw@0.17.6/dist/";</script>
+<script src="https://unpkg.com/react@18.2.0/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@excalidraw/excalidraw@0.17.6/dist/excalidraw.production.min.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<div id="loading">Caricamento della lavagna…</div>
+<noscript>Per usare la lavagna serve JavaScript.</noscript>
+
+<div class="intro" id="intro" role="dialog" aria-label="EduBoard di Ahmed Mourad">
+  <button class="intro-snd" id="introSnd" type="button" aria-label="Disattiva il suono">🔊</button>
+  <div aria-hidden="true">
+    <svg class="sh" style="top:12%;left:10%;--d:0s" viewBox="0 0 24 24"><polygon points="12,2 22,21 2,21"/></svg>
+    <svg class="sh" style="top:68%;left:14%;--d:1.2s;width:44px;height:44px" viewBox="0 0 24 24"><polygon points="12,1.5 22.5,9 18.5,21.5 5.5,21.5 1.5,9"/></svg>
+    <svg class="sh" style="top:16%;right:12%;--d:.6s;width:64px;height:64px" viewBox="0 0 24 24"><polygon points="12,1 15,9 23,9 16.5,14 19,22 12,17 5,22 7.5,14 1,9 9,9"/></svg>
+    <svg class="sh" style="top:72%;right:10%;--d:1.8s" viewBox="0 0 24 24"><polygon points="7,3 17,3 22,12 17,21 7,21 2,12"/></svg>
+    <svg class="sh" style="top:42%;left:4%;--d:2.4s;width:36px;height:36px" viewBox="0 0 24 24"><polygon points="12,2 22,12 12,22 2,12"/></svg>
+    <svg class="sh" style="top:46%;right:5%;--d:.3s;width:40px;height:40px" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18"/></svg>
+  </div>
+  <div class="intro-center">
+    <svg class="intro-logo" viewBox="0 0 120 96" aria-hidden="true">
+      <rect class="draw d1" pathLength="1" x="6" y="6" width="108" height="72" rx="10"/>
+      <path class="draw d2" pathLength="1" d="M28 56 L48 36 L62 50 L78 28 L96 52"/>
+      <path class="draw d3" pathLength="1" d="M40 90 H80"/>
+    </svg>
+    <h1 class="intro-title" aria-label="EduBoard">
+      <span class="l" style="--i:0" aria-hidden="true">E</span><span class="l" style="--i:1" aria-hidden="true">d</span><span class="l" style="--i:2" aria-hidden="true">u</span><span class="l" style="--i:3" aria-hidden="true">B</span><span class="l" style="--i:4" aria-hidden="true">o</span><span class="l" style="--i:5" aria-hidden="true">a</span><span class="l" style="--i:6" aria-hidden="true">r</span><span class="l" style="--i:7" aria-hidden="true">d</span>
+    </h1>
+    <svg class="intro-line" viewBox="0 0 300 16" aria-hidden="true"><path pathLength="1" d="M4 10 C 50 2, 90 16, 140 8 S 240 4, 296 9"/></svg>
+    <p class="intro-by">by <b>Ahmed Mourad</b></p>
+    <div class="intro-bar" aria-hidden="true"><i></i></div>
+    <p class="intro-hint" id="introHint">Tocca per iniziare</p>
+  </div>
+</div>
+
+<script>
+(function () {
+  var KEY = "lavagna-excalidraw-v2";
+  var loading = document.getElementById("loading");
+
+  if (!window.React || !window.ReactDOM || !window.ExcalidrawLib) {
+    loading.textContent = "Impossibile caricare Excalidraw. Controlla la connessione a internet e ricarica la pagina.";
+    return;
+  }
+  loading.hidden = true;
+
+  var h = React.createElement, useState = React.useState, useRef = React.useRef,
+      useEffect = React.useEffect, useCallback = React.useCallback;
+  var MainMenu = ExcalidrawLib.MainMenu;
+  var Group = MainMenu.Group || function (p) { return h(React.Fragment, null, p.children); };
+  var Sep = MainMenu.Separator || function () { return null; };
+  var DI = MainMenu.DefaultItems || {};
+
+  var FONTS = [{ v: 1, l: "A mano" }, { v: 2, l: "Normale" }, { v: 3, l: "Codice" }];
+  var SIZES = [{ v: 16, l: "Piccolo" }, { v: 20, l: "Medio" }, { v: 28, l: "Grande" }, { v: 36, l: "Enorme" }];
+  var BGS = [{ v: "quadretti", l: "Quadretti" }, { v: "righe", l: "Righe" }, { v: "liscio", l: "Liscio" }];
+
+  // Dati salvati
+  var saved = null;
+  try { saved = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+  var startBg = (saved && saved.bg) || "quadretti";
+  var startFont = (saved && saved.font) || 1;
+  var startSize = (saved && saved.size) || 20;
+  var hasContent = !!(saved && Array.isArray(saved.elements) && saved.elements.length);
+
+  // Immagini incollate: salvate in IndexedDB (troppo grandi per localStorage)
+  var seen = {};
+  function idb() {
+    return new Promise(function (res, rej) {
+      var r = indexedDB.open("lavagna", 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore("files"); };
+      r.onsuccess = function () { res(r.result); };
+      r.onerror = function () { rej(r.error); };
+    });
+  }
+  function loadFiles() {
+    return idb().then(function (db) {
+      return new Promise(function (res) {
+        var o = {}, q = db.transaction("files").objectStore("files").openCursor();
+        q.onsuccess = function () { var c = q.result; if (c) { o[c.key] = c.value; seen[c.key] = 1; c.continue(); } else res(o); };
+        q.onerror = function () { res({}); };
+      });
+    }).catch(function () { return {}; });
+  }
+  function saveFiles(files) {
+    idb().then(function (db) {
+      var st = db.transaction("files", "readwrite").objectStore("files");
+      Object.keys(files).forEach(function (k) { st.put(files[k], k); });
+    }).catch(function () {});
+  }
+
+  var initialData = loadFiles().then(function (files) {
+    return {
+      elements: hasContent ? saved.elements : [],
+      appState: { viewBackgroundColor: "transparent", currentItemFontFamily: startFont, currentItemFontSize: startSize },
+      files: files,
+      scrollToContent: hasContent
+    };
+  });
+
+  // Figure con angoli appuntiti: punti normalizzati, poi scalati
+  function reg(n, rot) {
+    var p = [];
+    for (var i = 0; i < n; i++) { var a = -Math.PI / 2 + rot + i * 2 * Math.PI / n; p.push([Math.cos(a), Math.sin(a)]); }
+    return p;
+  }
+  function star(n, ratio) {
+    var p = [];
+    for (var i = 0; i < 2 * n; i++) { var a = -Math.PI / 2 + i * Math.PI / n, r = i % 2 ? ratio : 1; p.push([r * Math.cos(a), r * Math.sin(a)]); }
+    return p;
+  }
+  function fit(p, S) {
+    var xs = p.map(function (a) { return a[0]; }), ys = p.map(function (a) { return a[1]; });
+    var x0 = Math.min.apply(null, xs), y0 = Math.min.apply(null, ys);
+    var w = Math.max.apply(null, xs) - x0, hh = Math.max.apply(null, ys) - y0, k = S / Math.max(w, hh);
+    return { pts: p.map(function (a) { return [(a[0] - x0) * k, (a[1] - y0) * k]; }), w: w * k, h: hh * k };
+  }
+  var SHAPES = [
+    { l: "Triangolo", p: reg(3, 0) },
+    { l: "Triangolo rettangolo", p: [[0, 0], [0, 1], [1, 1]] },
+    { l: "Quadrato", p: [[0, 0], [1, 0], [1, 1], [0, 1]] },
+    { l: "Rettangolo", p: [[0, 0], [1.6, 0], [1.6, 1], [0, 1]] },
+    { l: "Rombo", p: [[.5, 0], [1, .5], [.5, 1], [0, .5]] },
+    { l: "Parallelo-gramma", p: [[.3, 0], [1.3, 0], [1, 1], [0, 1]] },
+    { l: "Trapezio", p: [[.25, 0], [.75, 0], [1, 1], [0, 1]] },
+    { l: "Aquilone", p: [[.5, 0], [.9, .35], [.5, 1], [.1, .35]] },
+    { l: "Pentagono", p: reg(5, 0) },
+    { l: "Esagono", p: reg(6, Math.PI / 6) },
+    { l: "Ettagono", p: reg(7, 0) },
+    { l: "Ottagono", p: reg(8, Math.PI / 8) },
+    { l: "Ennagono", p: reg(9, 0) },
+    { l: "Decagono", p: reg(10, 0) },
+    { l: "Dodecagono", p: reg(12, Math.PI / 12) },
+    { l: "Stella a 4 punte", p: star(4, .4) },
+    { l: "Stella a 5 punte", p: star(5, .4) },
+    { l: "Stella a 6 punte", p: star(6, .55) },
+    { l: "Stella a 8 punte", p: star(8, .6) },
+    { l: "Croce", p: [[1, 0], [2, 0], [2, 1], [3, 1], [3, 2], [2, 2], [2, 3], [1, 3], [1, 2], [0, 2], [0, 1], [1, 1]] },
+    { l: "Freccia", p: [[0, .3], [.6, .3], [.6, 0], [1, .5], [.6, 1], [.6, .7], [0, .7]] },
+    { l: "Cerchio", round: true, p: [[0, 0], [1, 1]] }
+  ];
+  function preview(sh) {
+    if (sh.round) return h("svg", { viewBox: "0 0 24 24", width: 28, height: 28, "aria-hidden": "true" },
+      h("circle", { cx: 12, cy: 12, r: 10, fill: "none", stroke: "currentColor", strokeWidth: 1.6 }));
+    var f = fit(sh.p, 22);
+    return h("svg", { viewBox: "0 0 24 24", width: 28, height: 28, "aria-hidden": "true" },
+      h("polygon", { points: f.pts.map(function (a) { return (a[0] + 1 + (22 - f.w) / 2) + "," + (a[1] + 1 + (22 - f.h) / 2); }).join(" "),
+        fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinejoin: "miter" }));
+  }
+
+  var mq = window.matchMedia ? matchMedia("(prefers-color-scheme: dark)") : null;
+
+  function App() {
+    var sBg = useState(startBg), bg = sBg[0], setBg = sBg[1];
+    var sFont = useState(startFont), font = sFont[0], setFont = sFont[1];
+    var sSize = useState(startSize), size = sSize[0], setSize = sSize[1];
+    var sOpen = useState(null), open = sOpen[0], setOpen = sOpen[1];
+    var sView = useState(false), view = sView[0], setView = sView[1];
+    var sClr = useState(false), confirmClear = sClr[0], setConfirmClear = sClr[1];
+    var sDark = useState(saved && typeof saved.dark === "boolean" ? saved.dark : !!(mq && mq.matches)), dark = sDark[0], setDark = sDark[1];
+
+    var apiRef = useRef(null), bgRef = useRef(null), viewRef = useRef({ x: 0, y: 0, z: 1 });
+    var timer = useRef(null);
+    var latest = useRef({ bg: startBg, font: startFont, size: startSize });
+    latest.current = { bg: bg, font: font, size: size, dark: dark, view: view };
+
+    useEffect(function () {
+      if (!mq) return;
+      var fn = function (ev) { setDark(ev.matches); };
+      mq.addEventListener("change", fn);
+      return function () { mq.removeEventListener("change", fn); };
+    }, []);
+
+    // Disegna righe o quadretti, seguendo spostamento e zoom della lavagna
+    var paint = useCallback(function () {
+      var el = bgRef.current; if (!el) return;
+      var v = viewRef.current, mode = latest.current.bg;
+      if (mode === "liscio") { el.style.backgroundImage = "none"; return; }
+      var step = (mode === "righe" ? 32 : 24) * v.z;
+      var line = "linear-gradient(var(--paper-line) 1px, transparent 1px)";
+      if (mode === "righe") {
+        el.style.backgroundImage = line;
+        el.style.backgroundSize = "100% " + step + "px";
+        el.style.backgroundPosition = "0 " + (v.y * v.z) + "px";
+      } else {
+        el.style.backgroundImage = line + ", linear-gradient(90deg, var(--paper-line) 1px, transparent 1px)";
+        el.style.backgroundSize = step + "px " + step + "px";
+        el.style.backgroundPosition = (v.x * v.z) + "px " + (v.y * v.z) + "px";
+      }
+    }, []);
+
+    var persist = useCallback(function () {
+      var api = apiRef.current; if (!api) return;
+      var f = api.getFiles(), fresh = {}, any = false;
+      Object.keys(f).forEach(function (k) { if (!seen[k]) { seen[k] = 1; fresh[k] = f[k]; any = true; } });
+      if (any) saveFiles(fresh);
+      try {
+        localStorage.setItem(KEY, JSON.stringify({
+          elements: api.getSceneElements().filter(function (e) { return !e.isDeleted; }),
+          bg: latest.current.bg, font: latest.current.font, size: latest.current.size, dark: latest.current.dark
+        }));
+      } catch (e) {}
+    }, []);
+
+    useEffect(function () {
+      paint(); persist();
+      var el = bgRef.current;
+      if (el && el.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 500, easing: "ease-out" });
+    }, [bg, dark]);
+
+    // Toglie i suggerimenti nativi (attributo title) da tutti i pulsanti, tenendo l'etichetta per l'accessibilità
+    useEffect(function () {
+      var root = document.getElementById("app");
+      function strip(n) {
+        if (!n || n.nodeType !== 1) return;
+        var list = n.hasAttribute("title") ? [n] : [];
+        list = list.concat([].slice.call(n.querySelectorAll("[title]")));
+        list.forEach(function (el) {
+          var t = el.getAttribute("title");
+          if (t && !el.getAttribute("aria-label")) el.setAttribute("aria-label", t);
+          el.removeAttribute("title");
+        });
+        // Nasconde le sezioni Livelli e Opacità del pannello delle proprietà
+        var fs = (n.matches("fieldset") ? [n] : []).concat([].slice.call(n.querySelectorAll("fieldset")));
+        fs.forEach(function (f) {
+          var l = f.querySelector("legend"), t = l ? l.textContent.trim().toLowerCase() : "";
+          if (t === "livelli" || t === "opacità" || t === "layers" || t === "opacity") f.style.display = "none";
+        });
+        // L'opacità è l'unico cursore (range) del pannello: nasconde la sua etichetta o sezione
+        [].slice.call(n.querySelectorAll('input[type="range"]')).forEach(function (i) {
+          var c = i.closest("label, fieldset"); if (c) c.style.display = "none";
+        });
+      }
+      strip(root);
+      var mo = new MutationObserver(function (ms) {
+        ms.forEach(function (m) {
+          if (m.type === "attributes") strip(m.target);
+          else m.addedNodes.forEach(strip);
+        });
+      });
+      mo.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["title"] });
+      return function () { mo.disconnect(); };
+    }, []);
+
+    // Esc riporta alla modifica quando si è in sola lettura
+    useEffect(function () {
+      if (!view) return;
+      var fn = function (e) { if (e.key === "Escape") exitView(); };
+      document.addEventListener("keydown", fn);
+      return function () { document.removeEventListener("keydown", fn); };
+    }, [view]);
+
+    // Chiude il menu a tendina del dock cliccando fuori
+    useEffect(function () {
+      if (!open) return;
+      var fn = function (e) { if (!e.target.closest || !e.target.closest(".dock")) setOpen(null); };
+      document.addEventListener("pointerdown", fn);
+      return function () { document.removeEventListener("pointerdown", fn); };
+    }, [open]);
+
+    var onChange = useCallback(function (elements, appState) {
+      viewRef.current = { x: appState.scrollX, y: appState.scrollY, z: appState.zoom.value };
+      paint();
+      // Lo sfondo resta trasparente, così righe e quadretti si vedono sempre
+      if (appState.viewBackgroundColor !== "transparent" && apiRef.current) {
+        apiRef.current.updateScene({ appState: { viewBackgroundColor: "transparent" } });
+      }
+      if (!!appState.viewModeEnabled !== latest.current.view) setView(!!appState.viewModeEnabled);
+      // Tiene allineato il menu se carattere o dimensione cambiano dal pannello di Excalidraw
+      if (appState.currentItemFontFamily !== latest.current.font) setFont(appState.currentItemFontFamily);
+      if (appState.currentItemFontSize !== latest.current.size) setSize(appState.currentItemFontSize);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(persist, 400);
+    }, []);
+
+    // Cambia carattere/dimensione: vale per il nuovo testo e per il testo selezionato
+    function applyText(patch) {
+      var api = apiRef.current; if (!api) return;
+      var state = {};
+      if (patch.fontFamily) state.currentItemFontFamily = patch.fontFamily;
+      if (patch.fontSize) state.currentItemFontSize = patch.fontSize;
+      var ids = api.getAppState().selectedElementIds || {};
+      var all = api.getSceneElements();
+      var texts = all.filter(function (e) { return ids[e.id] && e.type === "text" && !e.isDeleted; });
+      // Solo testo libero: quello dentro a una forma si cambia dal pannello di Excalidraw
+      texts = texts.filter(function (e) { return !e.containerId; });
+      if (texts.length) {
+        var byId = null;
+        try {
+          if (ExcalidrawLib.convertToExcalidrawElements) {
+            // Ricrea il testo con il nuovo carattere: la libreria misura da sola le dimensioni
+            var made = ExcalidrawLib.convertToExcalidrawElements(texts.map(function (e) {
+              return {
+                type: "text", x: e.x, y: e.y, text: e.text, angle: e.angle,
+                strokeColor: e.strokeColor, opacity: e.opacity,
+                textAlign: e.textAlign, verticalAlign: e.verticalAlign,
+                fontSize: patch.fontSize || e.fontSize,
+                fontFamily: patch.fontFamily || e.fontFamily
+              };
+            }));
+            byId = {};
+            texts.forEach(function (e, i) {
+              var m = made[i], c = Object.assign({}, e, patch);
+              c.width = m.width; c.height = m.height;
+              if (m.baseline !== undefined) c.baseline = m.baseline;
+              if (m.lineHeight !== undefined) c.lineHeight = m.lineHeight;
+              c.version = e.version + 1;
+              c.versionNonce = Math.floor(Math.random() * 2e9);
+              c.updated = Date.now();
+              byId[e.id] = c;
+            });
+          }
+        } catch (err) { byId = null; }
+        if (byId) {
+          api.updateScene({
+            elements: all.map(function (e) { return byId[e.id] || e; }),
+            appState: state, commitToHistory: true
+          });
+          return;
+        }
+      }
+      api.updateScene({ appState: state });
+    }
+
+    function pickFont(v) { setFont(v); latest.current.font = v; applyText({ fontFamily: v }); persist(); }
+    function pickSize(v) { setSize(v); latest.current.size = v; applyText({ fontSize: v }); persist(); }
+    function pickBg(v) { setBg(v); setOpen(null); }
+
+    // Voce di menu con la spunta sulla scelta attuale
+    function item(list, current, pick) {
+      return list.map(function (o) {
+        return h(MainMenu.Item, { key: o.v, onSelect: function () { pick(o.v); } },
+          (o.v === current ? "✓  " : "\u2003  ") + o.l);
+      });
+    }
+
+    function flag(label, key) {
+      return h(MainMenu.Item, { onSelect: function () {
+        var api = apiRef.current; if (!api) return;
+        var st = api.getAppState(), u = {};
+        u[key] = key === "gridSize" ? (st.gridSize ? null : 20) : !st[key];
+        api.updateScene({ appState: u });
+      } }, label);
+    }
+
+    // PNG con righe o quadretti dietro al disegno
+    function exportPng() {
+      var api = apiRef.current;
+      if (!api || !ExcalidrawLib.exportToCanvas) return;
+      var els = api.getSceneElements().filter(function (e) { return !e.isDeleted; });
+      if (!els.length) return;
+      var dk = latest.current.dark, mode = latest.current.bg;
+      ExcalidrawLib.exportToCanvas({
+        elements: els, files: api.getFiles(), exportPadding: 24,
+        appState: { exportBackground: false, viewBackgroundColor: "transparent", exportWithDarkMode: dk },
+        getDimensions: function (w, hh) { return { width: w * 2, height: hh * 2, scale: 2 }; }
+      }).then(function (c) {
+        var o = document.createElement("canvas"); o.width = c.width; o.height = c.height;
+        var x = o.getContext("2d");
+        x.fillStyle = dk ? "#121212" : "#ffffff"; x.fillRect(0, 0, o.width, o.height);
+        if (mode !== "liscio") {
+          var st = (mode === "righe" ? 32 : 24) * 2;
+          x.strokeStyle = dk ? "#2a2f37" : "#d6dde8"; x.lineWidth = 2; x.beginPath();
+          for (var y = st; y < o.height; y += st) { x.moveTo(0, y); x.lineTo(o.width, y); }
+          if (mode === "quadretti") for (var xx = st; xx < o.width; xx += st) { x.moveTo(xx, 0); x.lineTo(xx, o.height); }
+          x.stroke();
+        }
+        x.drawImage(c, 0, 0);
+        o.toBlob(function (b) {
+          var a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "lavagna.png"; a.click();
+          setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+        });
+      });
+    }
+
+    var menu = h(MainMenu, null, null);
+
+    function opts(list, current, pick) {
+      return list.map(function (o) {
+        return h("button", { key: o.v, className: "dk-opt", role: "menuitemradio", "aria-checked": o.v === current, onClick: function () { pick(o.v); } },
+          h("span", { className: "dk-check" }, o.v === current ? "✓" : ""), o.l);
+      });
+    }
+    function toggle(name) { setOpen(open === name ? null : name); }
+    // Svuota la tela: serve un secondo tocco per confermare
+    function clearBoard() {
+      var api = apiRef.current; if (!api) return;
+      if (!confirmClear) { setConfirmClear(true); setTimeout(function () { setConfirmClear(false); }, 3000); return; }
+      setConfirmClear(false);
+      api.resetScene();
+    }
+    // Inserisce la figura al centro della vista, con lo stile attuale di Excalidraw
+    function addShape(sh) {
+      var api = apiRef.current;
+      if (!api || !ExcalidrawLib.convertToExcalidrawElements) return;
+      var st = api.getAppState(), f = fit(sh.p, 160), z = st.zoom.value;
+      var x = st.width / 2 / z - st.scrollX - f.w / 2, y = st.height / 2 / z - st.scrollY - f.h / 2;
+      var made = ExcalidrawLib.convertToExcalidrawElements([{
+        type: sh.round ? "ellipse" : "line", x: x, y: y, width: f.w, height: f.h,
+        points: sh.round ? undefined : f.pts.concat([f.pts[0]]), roundness: sh.round ? undefined : null,
+        strokeColor: st.currentItemStrokeColor, backgroundColor: st.currentItemBackgroundColor,
+        fillStyle: st.currentItemFillStyle, strokeWidth: st.currentItemStrokeWidth,
+        strokeStyle: st.currentItemStrokeStyle, roughness: st.currentItemRoughness, opacity: st.currentItemOpacity
+      }]);
+      if (!sh.round) made[0].roundness = null;
+      var sel = {}; sel[made[0].id] = true;
+      api.updateScene({ elements: api.getSceneElements().concat(made), appState: { selectedElementIds: sel }, commitToHistory: true });
+      try { api.setActiveTool({ type: "selection" }); } catch (e) {}
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        var rp = document.createElement("div"); rp.className = "ripple";
+        rp.style.left = (st.offsetLeft + st.width / 2) + "px"; rp.style.top = (st.offsetTop + st.height / 2) + "px";
+        var paper = document.querySelector(".paper"); if (paper) { paper.appendChild(rp); setTimeout(function () { rp.remove(); }, 800); }
+      }
+      setOpen(null);
+    }
+    function exitView() {
+      var api = apiRef.current; if (api) api.updateScene({ appState: { viewModeEnabled: false } });
+    }
+    function toggleView() {
+      var api = apiRef.current; if (!api) return;
+      api.updateScene({ appState: { viewModeEnabled: !api.getAppState().viewModeEnabled } });
+    }
+    function drop(name, label, children) {
+      return h("div", { className: "dk-wrap" },
+        h("button", { className: "dk-btn" + (open === name ? " on" : ""), "aria-haspopup": "true", "aria-expanded": open === name, onClick: function () { toggle(name); } }, label + " ▾"),
+        open === name ? h("div", { className: "dk-pop" + (name === "figure" ? " wide" : ""), role: "menu" }, children) : null);
+    }
+    var dock = h("div", { className: "dock", role: "toolbar", "aria-label": "Strumenti della lavagna" },
+      drop("figure", "Figure", h("div", { className: "dk-grid" }, SHAPES.map(function (sh, i) {
+        return h("button", { key: sh.l, className: "dk-opt dk-shape", style: { "--i": i }, onClick: function () { addShape(sh); } }, preview(sh), sh.l);
+      }))),
+      drop("sfondo", "Sfondo", opts(BGS, bg, pickBg)),
+      h("span", { className: "dk-sep" }),
+      h("button", { className: "dk-btn" + (confirmClear ? " on warn" : ""), onClick: clearBoard }, confirmClear ? "Confermi?" : "Svuota tela"),
+      h("button", { className: "dk-btn", onClick: toggleView }, "Sola lettura"),
+      h("button", { className: "dk-btn", onClick: function () { setDark(!dark); } }, dark ? "Tema chiaro" : "Tema scuro"));
+
+
+    return h("div", { className: "paper" + (dark ? " dark" : "") + (view ? " reading" : "") },
+      h("div", { className: "paper-bg", ref: bgRef }),
+      h("div", { className: "paper-board" },
+        h(ExcalidrawLib.Excalidraw, {
+          initialData: initialData,
+          onChange: onChange,
+          excalidrawAPI: function (api) { apiRef.current = api; },
+          langCode: "it-IT",
+          theme: dark ? "dark" : "light",
+          autoFocus: true
+        }, menu)),
+      dock,
+      view ? h("button", { className: "exit-read", onClick: exitView, "aria-label": "Torna a modificare" }, "✎ Modifica") : null);
+  }
+
+  ReactDOM.createRoot(document.getElementById("app")).render(h(App));
+})();
+</script>
+<script>
+// Intro: musica di sottofondo generata dal browser (nessun file audio), chiusura automatica o con un tocco
+(function () {
+  var el = document.getElementById("intro"); if (!el) return;
+  var hint = document.getElementById("introHint"), snd = document.getElementById("introSnd");
+  var AC = window.AudioContext || window.webkitAudioContext;
+  var ctx = null, master = null, started = false, muted = false, done = false, timer = null;
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function note(f, t, dur, type, vol) {
+    var o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.05);
+  }
+  function play() {
+    if (started || !AC) return;
+    try {
+      ctx = ctx || new AC(); ctx.resume();
+      master = ctx.createGain(); master.gain.value = muted ? 0 : 0.5;
+      var lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 2600;
+      master.connect(lp); lp.connect(ctx.destination);
+      started = true;
+      var t = ctx.currentTime + 0.05;
+      // Accordi morbidi: La min, Fa, Do, Sol
+      [[220, 261.63, 329.63], [174.61, 220, 261.63], [261.63, 329.63, 392], [196, 246.94, 293.66]].forEach(function (c, i) {
+        c.forEach(function (f) { note(f, t + i * 1.25, 2.3, "triangle", 0.07); });
+      });
+      // Melodia a note singole
+      [523.25, 659.25, 783.99, 659.25, 880, 783.99, 659.25, 523.25, 587.33, 659.25, 783.99, 1046.5].forEach(function (f, i) {
+        note(f, t + 0.3 + i * 0.4, 0.9, "sine", 0.12);
+      });
+      // Scintilla finale sul nome dell'autore
+      [1046.5, 1318.5, 1568].forEach(function (f, i) { note(f, t + 4.4 + i * 0.12, 1.6, "sine", 0.09); });
+      if (hint) hint.textContent = "Tocca per iniziare";
+      clearTimeout(timer); timer = setTimeout(close, 6200);
+    } catch (e) { started = false; }
+  }
+  function close() {
+    if (done) return; done = true;
+    el.classList.add("out");
+    if (master && ctx) { try { master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setValueAtTime(master.gain.value, ctx.currentTime); master.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.6); } catch (e) {} }
+    setTimeout(function () { el.remove(); if (ctx) try { ctx.close(); } catch (e) {} }, 900);
+  }
+
+  // Un tocco, un clic o un tasto: la prima volta accende il suono (i browser lo vietano prima di un gesto), la seconda chiude l'intro
+  function act() { if (!started && AC && !muted) play(); else close(); }
+  el.addEventListener("click", act);
+  addEventListener("keydown", act);
+  snd.addEventListener("click", function (e) {
+    e.stopPropagation();
+    muted = !muted;
+    snd.textContent = muted ? "🔇" : "🔊";
+    snd.setAttribute("aria-label", muted ? "Attiva il suono" : "Disattiva il suono");
+    if (master) master.gain.value = muted ? 0 : 0.5;
+    else if (!muted) play();
+  });
+
+  // Prova a partire subito: funziona solo se il browser lo consente, altrimenti aspetta il primo tocco
+  if (AC) {
+    try {
+      ctx = new AC();
+      if (ctx.state === "running") play();
+      else if (hint) hint.textContent = "Tocca per attivare il suono";
+    } catch (e) {}
+  }
+  if (!started) timer = setTimeout(close, reduce ? 1500 : 4200);
+})();
+</script>
+</body>
+</html>
