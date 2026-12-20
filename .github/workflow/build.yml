@@ -1,0 +1,2 @@
+Ti serve un workflow che definisca le azioni principali. Imposta il trigger su push, l'ambiente su macos-latest, ed effettua il checkout del repository.
+Poi, aggiungi i passaggi per installare Node.js e Rust, esegui la build di Tauri con l'azione dedicata, e termina caricando il pacchetto generato come artefatto.
